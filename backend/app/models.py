@@ -232,6 +232,24 @@ class AvisoCita(Base):
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class CambioCita(Base):
+    """Auditoría de las citas que Tommy canceló o reagendó en Calendly a pedido de un participante
+    por WhatsApp. Una cita se cambia una sola vez: si ya hay un cambio 'hecho', no se repite."""
+    __tablename__ = "tomi_cambios_citas"
+    id = Column(PK, primary_key=True, autoincrement=True)
+    wa_id = Column(String, index=True)                       # quien lo pidió
+    rol = Column(String)                                     # invitado | asesor | centinela
+    evento_id = Column(String, nullable=False, index=True)   # page id de "Eventos Calendly"
+    accion = Column(String, nullable=False)                  # cancelar | reagendar
+    motivo = Column(Text)
+    fecha_cita = Column(String)                              # la cita original (legible)
+    inicio_nuevo = Column(String)                            # ISO del nuevo horario (reagendar)
+    estado = Column(String, default="en_curso", index=True)  # en_curso|hecho|simulado|error
+    detalle = Column(Text)                                   # respuesta de Calendly / Notion / avisos
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class AvisoTomi(Base):
     """Aviso TEMPORAL que el equipo le carga a Tommy desde la plataforma (ej. "la Liga Babilonia
     está cerrada por mantenimiento hasta el lunes"). Los vigentes se agregan en cada mensaje a

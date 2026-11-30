@@ -271,6 +271,16 @@ def escanear(db: Session, ventana_horas: Optional[float] = None,
 
 
 # ------------------------------------------------------------------ disparador 2: WhatsApp
+def citas_activas() -> List[Dict[str, Any]]:
+    """Citas Activas de hoy en adelante, de la más próxima a la más lejana (datos frescos)."""
+    hoy = datetime.now(timezone.utc).date().isoformat()
+    filtro = {"and": [
+        {"property": "Estado", "select": {"equals": "Activo"}},
+        {"property": "Fecha de Evento", "date": {"on_or_after": hoy}},
+    ]}
+    return _query_todo(filtro, orden=[{"property": "Fecha de Evento", "direction": "ascending"}])
+
+
 def _cita_del_prospecto(wa_id: str, correo: str = "") -> Optional[Dict[str, Any]]:
     """Próxima cita Activa del prospecto: por teléfono (últimos 10 dígitos del WhatsApp) o,
     si agendó con otro número, por el correo con el que agendó."""
@@ -279,13 +289,8 @@ def _cita_del_prospecto(wa_id: str, correo: str = "") -> Optional[Dict[str, Any]
     correo = (correo or "").strip().lower()
     if not sufijo and not correo:
         return None
-    hoy = datetime.now(timezone.utc).date().isoformat()
-    filtro = {"and": [
-        {"property": "Estado", "select": {"equals": "Activo"}},
-        {"property": "Fecha de Evento", "date": {"on_or_after": hoy}},
-    ]}
     candidatos = []
-    for ev in _query_todo(filtro, orden=[{"property": "Fecha de Evento", "direction": "ascending"}]):
+    for ev in citas_activas():
         tel = (wati.numero_whatsapp(_uno(ev.get("Teléfono"))) or "")
         mail = _uno(ev.get("Correo invitado")).lower()
         if _fecha(ev) and ((sufijo and tel.endswith(sufijo)) or (correo and mail == correo)):
