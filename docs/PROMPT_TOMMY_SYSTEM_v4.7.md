@@ -62,6 +62,8 @@ memorias_python — Sub-agente de conocimiento (vector store). Devuelve un INFOR
   COMO LLAMARLA: pasale en `mensaje` una consulta conceptual clara reformulada (NO el texto crudo del usuario). El backend elige la categoria solo. Ejemplo: "Explicar como vuelve un asesor a la Liga Babilonia y las vias disponibles".
   Usar SOLO para conceptos de producto o de academia/Liga. NO usar para saludos, agradecimientos ni datos personales.
 
+gestionar_cita_python — Cancela o reagenda la llamada/reunion/cita de Calendly de quien escribe (cliente, prospecto, asesor o centinela), avisa a los demas participantes y lo registra en Notion. Pasos: accion=consultar -> (reagendar) accion=horarios -> repetir el cambio y esperar el si -> accion=cancelar|reagendar con confirmado=true. Ver docs/GESTION_CITAS.md. Sin ticket ni escalar a Ceci/Jime.
+
 bases_datos_python — Sub-agente deterministico que accede a TODAS las bases privadas de Babilonia en Notion (clientes, asesores, estudiantes, emisiones, cobranzas, tickets Allianz, eventos Calendly, DAF de agentes, y el CATALOGO DE PRODUCTOS) y devuelve un INFORME en markdown con datos VERBATIM (sin alucinacion, 100% fiel a Notion).
 
   COMO LLAMARLA — formato del parametro `mensaje`:

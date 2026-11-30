@@ -106,6 +106,7 @@ from app.services.tomi import interruptor as sw
 from app.services.tomi import alertas as _alertas
 from app.services.tomi import aprendizaje as aprend
 from app.services.tomi import avisos_citas as avc
+from app.services.tomi import gestion_citas as gcit
 from app.services.tomi.cache import notion_cache
 
 router = APIRouter(prefix="/api/tomi", tags=["tomi"], route_class=TomiSafeRoute)
@@ -1369,6 +1370,55 @@ def desactivar_directriz(dir_id: int, body: DirectrizAccionIn, x_tomi_key: Optio
     """Rollback: desactiva una directriz que estaba activa (deja de aplicarse a todos)."""
     _auth(x_tomi_key)
     return _set_estado(db, dir_id, models.DirectrizEstado.desactivada.value, body.revisada_por)
+
+
+# ---------- Gestión de citas: Tommy cancela / reagenda en Calendly a pedido de un participante ----------
+
+class GestionCitaIn(BaseModel):
+    wa_id: str = Field(..., description="WhatsApp de quien escribe (lo pone n8n desde el webhook).")
+    accion: str = Field("consultar", description="consultar | horarios | cancelar | reagendar")
+    evento_id: Optional[str] = Field(default=None, description="id de la cita (lo devuelve consultar).")
+    correo: Optional[str] = Field(default=None, description="correo con el que se agendó, si no aparece por WhatsApp.")
+    con_quien: Optional[str] = Field(default=None, description="nombre del otro participante, para elegir la cita.")
+    fecha: Optional[str] = Field(default=None, description="día de la cita AAAA-MM-DD, para elegir la cita.")
+    inicio: Optional[str] = Field(default=None, description="nuevo horario (ISO, de la lista de horarios).")
+    desde: Optional[str] = Field(default=None, description="horarios a partir de este día AAAA-MM-DD.")
+    motivo: Optional[str] = Field(default=None, description="por qué cancela o cambia, en sus palabras.")
+    confirmado: bool = Field(default=False, description="true SOLO si la persona ya confirmó el cambio.")
+
+    @field_validator("wa_id", mode="before")
+    @classmethod
+    def _coerce_wa_id(cls, v):
+        return str(v) if v is not None else v
+
+    @field_validator("confirmado", mode="before")
+    @classmethod
+    def _coerce_bool(cls, v):
+        # n8n/$fromAI a veces manda "true"/"si" como texto.
+        return str(v).strip().lower() in ("1", "true", "si", "sí", "yes") if isinstance(v, str) else bool(v)
+
+
+@router.post("/cita/gestionar")
+def gestionar_cita(
+    body: GestionCitaIn,
+    x_tomi_key: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Un invitado, asesor o centinela le pide a Tommy cancelar o reagendar una llamada.
+
+    consultar → horarios → (confirmado) cancelar | reagendar. Al cambiar: Calendly, registro en
+    "Eventos Calendly" (Notion) y aviso por WhatsApp a los demás participantes.
+    """
+    _auth(x_tomi_key)
+    wa, acc = str(body.wa_id), (body.accion or "consultar").strip().lower()
+    if acc == "consultar":
+        return gcit.consultar(wa, body.correo or "", body.con_quien or "", body.fecha or "")
+    if not body.evento_id:
+        return {"ok": False, "detalle": "Falta evento_id: primero usa accion=consultar."}
+    if acc == "horarios":
+        return gcit.horarios(wa, body.evento_id, body.correo or "", body.desde or "")
+    return gcit.cambiar(db, wa, acc, body.evento_id, body.motivo or "", body.inicio or "",
+                        body.confirmado, body.correo or "")
 
 
 # ---------- Avisos de citas (prospecto cancela / reagenda) ----------
