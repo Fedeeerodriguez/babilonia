@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import tapi, { ticketsAllianzConfigurada } from '../utils/ticketsAllianzApi'
 import {
-  AbrirTramite, AprobarCorreo, AsignarIdentificacion, GuiaAportacion, LineaTiempo, MarcarEnviado, ResumenEtapa,
+  AbrirTramite, AprobarCorreo, AsignarIdentificacion, EnvioFallido, GuiaAportacion, LineaTiempo, MarcarEnviado, ResumenEtapa,
   SolicitudTommy,
 } from '../components/TicketEtapaAllianz'
 
@@ -431,6 +431,7 @@ export default function TicketsAllianz() {
                           )}
                         </div>
                         <AprobarCorreo a={a} onListo={(m) => { setMsg({ ok: true, text: `${m || 'Listo'} ✓` }); load() }} />
+                        <EnvioFallido a={a} onListo={(m) => { setMsg({ ok: true, text: `${m || 'Listo'} ✓` }); load() }} />
                       </>
                     )}
                   </div>
