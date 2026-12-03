@@ -15,6 +15,7 @@ export const MOTIVO_CECI = {
   escalado: 'Escalado',
   para_aprobar: 'Correo para aprobar',
   escalacion_bloqueada: 'Escalación bloqueada',
+  envio_fallido: 'Un envío falló',
   revisar: 'Revisar a mano',
   rebote: 'Respuesta rebotada',
   guia_por_aprobar: 'Guía de aportación por aprobar',
@@ -331,6 +332,38 @@ export function AprobarCorreo({ a, onListo }) {
       </span>
       <button disabled={busy} onClick={() => decidir('enviar')} className="btn-primary text-[12px] px-3 py-1.5 ml-auto">Enviar</button>
       <button disabled={busy} onClick={() => decidir('descartar')} className="text-[12px] px-3 py-1.5 text-rose-600">Descartar</button>
+      {error && <span className="text-[12px] text-rose-600 w-full">{error}</span>}
+    </div>
+  )
+}
+
+// Un mensaje que no pudo salir (gestor ≥ PR #36). No se reintenta solo: si falló la conexión, pudo haber llegado.
+export function EnvioFallido({ a, onListo }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if (a.estado !== 'fallida') return null
+
+  const decidir = async (decision) => {
+    const q = decision === 'reintentar'
+      ? '¿Reintentar este envío? Sale en el próximo ciclo. Si el error fue de conexión, revisa antes que no haya llegado.'
+      : '¿Descartar este envío? No se manda.'
+    if (!window.confirm(q)) return
+    setBusy(true); setError(null)
+    try {
+      const r = await tapi.post(`/api/tickets-allianz/accion/${a.id}/fallida`, { decision, usuario: usuarioActual() })
+      onListo?.(r.data?.motivo)
+    } catch (err) {
+      setError(err.response?.data?.detail || 'No se pudo guardar.')
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50/60 p-2.5 flex items-center gap-2 flex-wrap">
+      <span className="text-[12px] text-deep flex items-center gap-1 min-w-0 break-words">
+        <AlertTriangle size={13} className="text-rose-600 shrink-0" /> No salió: {a.error || 'sin detalle'}
+      </span>
+      <button id={`reintentar-${a.id}`} disabled={busy} onClick={() => decidir('reintentar')} className="btn-primary text-[12px] px-3 py-1.5 ml-auto">Reintentar</button>
+      <button id={`descartar-${a.id}`} disabled={busy} onClick={() => decidir('descartar')} className="text-[12px] px-3 py-1.5 text-rose-600">Descartar</button>
       {error && <span className="text-[12px] text-rose-600 w-full">{error}</span>}
     </div>
   )
