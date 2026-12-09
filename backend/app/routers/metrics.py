@@ -6,6 +6,7 @@ from sqlalchemy import func, text
 from app import models
 from app.database import get_db, engine
 from app.security import get_current_user
+from app.services import historial
 
 router = APIRouter(prefix="/api/metrics", tags=["metrics"])
 
@@ -30,11 +31,13 @@ def _avg_response_seconds(db: Session, from_: datetime, to: datetime) -> Optiona
                      LEAD(created_at) OVER (PARTITION BY wa_id ORDER BY created_at) AS next_at
               FROM messages WHERE created_at BETWEEN :f AND :t
             )
-            SELECT AVG(EXTRACT(EPOCH FROM (next_at - created_at)))
+            SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (next_at - created_at))), 0) AS s, COUNT(*) AS n
             FROM ordered
             WHERE direction = 'cliente' AND next_dir IN ('asesor','bot','template')
-        """), {"f": from_, "t": to}).scalar()
-        return float(v) if v is not None else None
+        """), {"f": from_, "t": to}).one()
+        s_old, n_old = historial.respuestas(db, from_, to)   # período comprimido
+        n = int(v.n or 0) + n_old
+        return (float(v.s or 0) + s_old) / n if n else None
     # SQLite: traer mensajes y calcular en Python
     rows = db.query(M.wa_id, M.direction, M.created_at).filter(
         M.created_at >= from_, M.created_at <= to
@@ -64,6 +67,11 @@ def summary(
     advisor_replies = q.filter(M.direction == D.asesor).count()
     bot_replies = q.filter(M.direction == D.bot).count()
     templates = q.filter(M.direction == D.template).count()
+    viejos = historial.conteos(db, from_, to, asesor)      # período comprimido (antes del 09/11/2026)
+    received += viejos.get("cliente", 0)
+    advisor_replies += viejos.get("asesor", 0)
+    bot_replies += viejos.get("bot", 0)
+    templates += viejos.get("template", 0)
     sent = advisor_replies + bot_replies + templates
 
     return {
@@ -95,8 +103,13 @@ def timeseries(
             FROM messages WHERE created_at BETWEEN :f AND :t
             GROUP BY b ORDER BY b
         """), {"bucket": bucket, "f": from_, "t": to}).all()
-        return [{"bucket": r.b.isoformat(), "received": r.received,
-                 "advisor_replies": r.advisor_replies, "bot_replies": r.bot_replies} for r in rows]
+        out: dict = {}
+        for r in [*historial.serie(db, from_, to, bucket), *[dict(x._mapping) for x in rows]]:
+            k = r["b"].isoformat()
+            acc = out.setdefault(k, {"bucket": k, "received": 0, "advisor_replies": 0, "bot_replies": 0})
+            for f in ("received", "advisor_replies", "bot_replies"):
+                acc[f] += int(r[f] or 0)
+        return [out[k] for k in sorted(out)]
     # SQLite
     fmt = {"hour": "%Y-%m-%dT%H:00:00", "day": "%Y-%m-%d", "week": "%Y-W%W"}[bucket]
     rows = db.execute(text(f"""
@@ -121,4 +134,7 @@ def by_advisor(
     rows = db.query(M.operator_name, func.count(M.id).label("replies")).filter(
         M.direction == D.asesor, M.created_at >= from_, M.created_at <= to,
     ).group_by(M.operator_name).order_by(func.count(M.id).desc()).all()
-    return [{"operator_name": r.operator_name, "replies": r.replies} for r in rows]
+    tot = {r.operator_name: r.replies for r in rows}
+    for nombre, n in historial.por_asesor(db, from_, to).items():   # período comprimido
+        tot[nombre] = tot.get(nombre, 0) + n
+    return [{"operator_name": k, "replies": v} for k, v in sorted(tot.items(), key=lambda kv: -kv[1])]

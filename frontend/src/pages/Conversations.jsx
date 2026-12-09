@@ -7,6 +7,7 @@ export default function Conversations() {
   const [q, setQ] = useState('')
   const [active, setActive] = useState(null)
   const [thread, setThread] = useState([])
+  const [hist, setHist] = useState(null)
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -18,7 +19,9 @@ export default function Conversations() {
 
   const open = (c) => {
     setActive(c)
+    setThread([]); setHist(null)
     api.get(`/api/conversations/${c.wa_id}`).then(r => setThread(r.data)).catch(()=>{})
+    api.get(`/api/conversations/${c.wa_id}/historial`).then(r => setHist(r.data)).catch(()=>{})
   }
 
   return (
@@ -71,6 +74,7 @@ export default function Conversations() {
               </div>
               <button onClick={()=>setActive(null)} className="p-2 rounded-full hover:bg-bone-200/70"><X size={16}/></button>
             </div>
+            {hist && <HistorialAnterior h={hist} />}
             <div className="space-y-3">
               {thread.map(m => <Bubble key={m.id} m={m} />)}
             </div>
@@ -97,6 +101,40 @@ function Bubble({ m }) {
         </div>
         <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
       </div>
+    </div>
+  )
+}
+
+// Antes del 09/11/2026 los mensajes se comprimieron para liberar espacio: queda este resumen por cliente.
+function HistorialAnterior({ h }) {
+  const fecha = (d) => d ? new Date(d).toLocaleDateString('es-AR') : '—'
+  const plantillas = Object.entries(h.plantillas || {}).sort((a, b) => b[1] - a[1])
+  const asesores = Object.entries(h.asesores || {}).sort((a, b) => b[1] - a[1])
+  return (
+    <div className="mb-6 rounded-2xl border border-border/70 bg-bone-100/50 p-4 text-[13px]">
+      <div className="hero-eyebrow mb-1">Historial anterior al {fecha(h.resumido_hasta)}</div>
+      <div className="text-muted mb-3">
+        Del {fecha(h.primer_contacto)} al {fecha(h.ultimo_contacto)} · {h.mensajes_total} mensajes:
+        {' '}{h.del_cliente} del cliente, {h.del_asesor} de asesores, {h.del_bot} de Tommy y {h.plantillas_total} plantillas.
+      </div>
+      {plantillas.length > 0 && (
+        <div className="mb-2"><span className="font-medium text-deep">Plantillas: </span>
+          {plantillas.map(([n, v]) => `${n} (${v})`).join(' · ')}</div>
+      )}
+      {asesores.length > 0 && (
+        <div className="mb-3"><span className="font-medium text-deep">Asesores: </span>
+          {asesores.map(([n, v]) => `${n} (${v})`).join(' · ')}</div>
+      )}
+      {(h.ultimos_mensajes || []).length > 0 && (
+        <>
+          <div className="text-[11px] uppercase tracking-[0.12em] text-muted mb-2">Últimos mensajes de ese período</div>
+          <div className="space-y-2">
+            {h.ultimos_mensajes.map((m, i) => (
+              <Bubble key={i} m={{ direction: m.de, created_at: m.at, content: m.texto }} />
+            ))}
+          </div>
+        </>
+      )}
     </div>
   )
 }
