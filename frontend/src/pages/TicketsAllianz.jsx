@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   RefreshCw, CheckCircle2, AlertTriangle, Pencil, Clock, Mail,
-  ThumbsUp, ThumbsDown, Meh, Target, Send,
+  ThumbsUp, ThumbsDown, Meh, Target, Send, MessageSquare,
 } from 'lucide-react'
 import tapi, { ticketsAllianzConfigurada } from '../utils/ticketsAllianzApi'
 import {
@@ -158,6 +158,55 @@ function irAlTicket(id) {
   }
 }
 
+// Comentario de Ceci sobre lo que hizo Tommy en esta acción: qué mejorar o qué corregir. Se guarda junto con
+// la calificación y lo leemos para ajustar al agente.
+function ComentarioCeci({ a, busy, onGuardar }) {
+  const [abierto, setAbierto] = useState(false)
+  const [texto, setTexto] = useState(a.nota_revision || '')
+  const id = `comentario-${a.id}`
+
+  if (!abierto) {
+    return a.nota_revision ? (
+      <div className="mt-3 rounded-lg border border-cobalt-200 bg-cobalt-50/50 px-3 py-2 text-[12px] text-deep/90">
+        <div className="flex items-center justify-between gap-2 mb-0.5">
+          <span className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-cobalt-700">
+            <MessageSquare size={12} /> Tu comentario para mejorar
+          </span>
+          <button onClick={() => { setTexto(a.nota_revision || ''); setAbierto(true) }}
+            className="text-[11px] text-cobalt-700 hover:underline">Editar</button>
+        </div>
+        <div className="whitespace-pre-wrap">{a.nota_revision}</div>
+      </div>
+    ) : (
+      <button onClick={() => { setTexto(''); setAbierto(true) }}
+        className="mt-3 inline-flex items-center gap-1.5 text-[12px] text-cobalt-700 hover:underline">
+        <MessageSquare size={13} /> Agregar comentario de mejora
+      </button>
+    )
+  }
+
+  return (
+    <div className="mt-3">
+      <label htmlFor={id} className="text-[11px] uppercase tracking-wider text-muted flex items-center gap-1.5 mb-1.5">
+        <MessageSquare size={12} /> ¿Qué debería mejorar o corregir Tommy?
+      </label>
+      <textarea id={id} value={texto} onChange={e => setTexto(e.target.value)} maxLength={2000}
+        placeholder="Ej.: no debió avisarle al asesor; falta el número de póliza; el tono es muy formal…"
+        className="w-full text-[13px] border border-border rounded-lg p-2 bg-white/80 min-h-[80px]" />
+      <div className="flex gap-2 mt-2">
+        <button disabled={busy || (!texto.trim() && !a.nota_revision)}
+          onClick={async () => { if (await onGuardar(texto.trim())) setAbierto(false) }}
+          className="btn-primary text-[12px] px-3 py-1.5 disabled:opacity-50">Guardar comentario</button>
+        {a.nota_revision && (
+          <button disabled={busy} onClick={async () => { if (await onGuardar('')) setAbierto(false) }}
+            className="text-[12px] px-3 py-1.5 text-rose-600">Borrar</button>
+        )}
+        <button onClick={() => setAbierto(false)} className="text-[12px] px-3 py-1.5 text-muted">Cancelar</button>
+      </div>
+    </div>
+  )
+}
+
 export default function TicketsAllianz() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -219,6 +268,20 @@ export default function TicketsAllianz() {
       setMsg({ ok: true, text: `Respuesta marcada como ${c} ✓` })
     } catch (err) {
       setMsg({ ok: false, text: err.response?.data?.detail || 'Error al guardar la calificación' })
+    } finally { setBusy(null) }
+  }
+
+  // Comentario de Ceci sobre la acción (qué mejorar o corregir). Viaja con la calificación que ya tenga.
+  const guardarNota = async (a, nota) => {
+    setBusy(a.id); setMsg(null)
+    try {
+      await tapi.post(`/api/tickets-allianz/accion/${a.id}/calificacion`, { calificacion: a.calificacion, nota: nota || null })
+      patchAccion(a.id, { nota_revision: nota || null })
+      setMsg({ ok: true, text: nota ? 'Comentario guardado ✓' : 'Comentario borrado ✓' })
+      return true
+    } catch (err) {
+      setMsg({ ok: false, text: err.response?.data?.detail || 'Error al guardar el comentario' })
+      return false
     } finally { setBusy(null) }
   }
 
@@ -430,6 +493,7 @@ export default function TicketsAllianz() {
                             </button>
                           )}
                         </div>
+                        <ComentarioCeci a={a} busy={busy === a.id} onGuardar={(n) => guardarNota(a, n)} />
                         <AprobarCorreo a={a} onListo={(m) => { setMsg({ ok: true, text: `${m || 'Listo'} ✓` }); load() }} />
                         <EnvioFallido a={a} onListo={(m) => { setMsg({ ok: true, text: `${m || 'Listo'} ✓` }); load() }} />
                       </>
