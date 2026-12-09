@@ -76,21 +76,31 @@ class RepoEspejo:
     def upsert_paginas(self, filas: list[dict]) -> None:
         if not filas:
             return
-        valores = [(f["page_id"], f["base_slug"], f["titulo"], Json(f["props"]), Json(f["props_raw"]),
+        # Solo se escribe lo que cambió: la carga completa diaria y el solape del incremental releen miles de
+        # páginas iguales, y reescribirlas (con su TOAST e índices GIN) llenaba la base de Supabase (700 MB el
+        # 09/12/2026). props_raw ya no se guarda: nadie la lee y era el doble de props.
+        valores = [(f["page_id"], f["base_slug"], f["titulo"], Json(f["props"]),
                     f["texto_busqueda"], f["url"], f["created_time"], f["last_edited_time"], f["archivada"],
                     f["hash_props"]) for f in filas]
         with self.conn.cursor() as cur:
-            execute_values(cur,
-                "insert into notion_espejo.paginas (page_id, base_slug, titulo, props, props_raw, texto_busqueda, "
+            cambiadas = execute_values(cur,
+                "insert into notion_espejo.paginas (page_id, base_slug, titulo, props, texto_busqueda, "
                 "url, created_time, last_edited_time, archivada, hash_props) values %s "
                 "on conflict (page_id) do update set base_slug=excluded.base_slug, titulo=excluded.titulo, "
-                "props=excluded.props, props_raw=excluded.props_raw, texto_busqueda=excluded.texto_busqueda, "
+                "props=excluded.props, props_raw=null, texto_busqueda=excluded.texto_busqueda, "
                 "url=excluded.url, last_edited_time=excluded.last_edited_time, archivada=excluded.archivada, "
                 "version=notion_espejo.paginas.version + (notion_espejo.paginas.hash_props is distinct from "
-                "excluded.hash_props)::int, hash_props=excluded.hash_props, synced_at=now()", valores)
-            ids = [f["page_id"] for f in filas]
-            cur.execute("delete from notion_espejo.relaciones where desde_page = any(%s::uuid[])", (ids,))
-            rel = [(f["page_id"], prop, destino) for f in filas for prop, destino in f["relaciones"]]
+                "excluded.hash_props)::int, hash_props=excluded.hash_props, synced_at=now() "
+                "where (notion_espejo.paginas.hash_props, notion_espejo.paginas.archivada, "
+                "notion_espejo.paginas.base_slug, notion_espejo.paginas.titulo, notion_espejo.paginas.url) "
+                "is distinct from (excluded.hash_props, excluded.archivada, excluded.base_slug, excluded.titulo, "
+                "excluded.url) returning page_id", valores, page_size=len(valores), fetch=True)
+            ids = {str(r[0]) for r in cambiadas}
+            if not ids:
+                return
+            cur.execute("delete from notion_espejo.relaciones where desde_page = any(%s::uuid[])", (list(ids),))
+            rel = [(f["page_id"], prop, destino) for f in filas if str(f["page_id"]) in ids
+                   for prop, destino in f["relaciones"]]
             if rel:
                 execute_values(cur, "insert into notion_espejo.relaciones (desde_page, propiedad, hacia_page) "
                                     "values %s on conflict do nothing", rel)
@@ -140,6 +150,12 @@ class RepoEspejo:
     def cerrar_corrida(self, corrida: int, paginas: int, pedidos: int, error: Optional[str] = None) -> None:
         self._ejecutar("update notion_espejo.corridas set fin=now(), paginas=%s, pedidos=%s, error=%s where id=%s",
                        (paginas, pedidos, error, corrida))
+
+    def podar_corridas(self, dias: int = 7) -> int:
+        """Las corridas son un registro de cada base cada 2 minutos (~20 mil filas por día): solo se usan las
+        de la última hora, así que se guarda una semana."""
+        return self._ejecutar("delete from notion_espejo.corridas where inicio < now() - make_interval(days => %s)",
+                              (dias,))
 
     def pedidos_ultima_hora(self) -> int:
         r = self._ejecutar("select coalesce(sum(pedidos),0) as n from notion_espejo.corridas "

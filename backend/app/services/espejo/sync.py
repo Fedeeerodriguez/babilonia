@@ -61,7 +61,7 @@ def pagina_a_fila(page: dict, slug: str) -> dict:
     canon = json.dumps(props, sort_keys=True, ensure_ascii=False, default=str)
     return {
         "page_id": page["id"], "base_slug": slug, "titulo": plano.get("_title"), "props": props,
-        "props_raw": page.get("properties") or {}, "texto_busqueda": texto[:20000] or None,
+        "texto_busqueda": texto[:20000] or None,
         "url": page.get("url"), "created_time": page.get("created_time"),
         "last_edited_time": page.get("last_edited_time"),
         "archivada": bool(page.get("archived") or page.get("in_trash")),
