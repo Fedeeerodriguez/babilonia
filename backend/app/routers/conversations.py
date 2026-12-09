@@ -5,6 +5,7 @@ from sqlalchemy import func, or_, desc
 from app import models, schemas
 from app.database import get_db
 from app.security import get_current_user
+from app.services import historial
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
@@ -51,7 +52,29 @@ def list_conversations(
             "last_direction": last.direction,
             "last_content": last.content,
         })
+    # Clientes que solo tienen historial comprimido (sin mensajes después del 09/11/2026): aparecen al buscarlos.
+    if q and len(out) < limit:
+        vistos = {c["wa_id"] for c in out}
+        for h in historial.buscar(db, q, limit - len(out)):
+            if h["wa_id"] in vistos:
+                continue
+            ult = (h.get("ultimos_mensajes") or [{}])[-1]
+            out.append({
+                "wa_id": h["wa_id"], "sender_name": h.get("nombre"),
+                "last_message_at": h["ultimo_contacto"], "message_count": h.get("mensajes_total") or 0,
+                "last_direction": ult.get("de") or "cliente", "last_content": ult.get("texto") or "",
+            })
     return out
+
+
+@router.get("/{wa_id}/historial")
+def conversation_history(
+    wa_id: str,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(get_current_user),
+):
+    """Resumen del historial anterior al 09/11/2026 (los mensajes de ese período se comprimieron)."""
+    return historial.de_cliente(db, wa_id)
 
 
 @router.get("/{wa_id}", response_model=List[schemas.MessageOut])
@@ -61,6 +84,6 @@ def conversation_detail(
     _: models.User = Depends(get_current_user),
 ):
     msgs = db.query(models.Message).filter(models.Message.wa_id == wa_id).order_by(models.Message.created_at.asc()).all()
-    if not msgs:
+    if not msgs and not historial.de_cliente(db, wa_id):
         raise HTTPException(404, "Conversación no encontrada")
     return msgs
