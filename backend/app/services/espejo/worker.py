@@ -55,6 +55,7 @@ def main(argv: list[str]) -> int:
                 for slug in sync.bases:
                     sync.carga_completa(slug)
                 ultima_completa = hoy.date()
+                log.info("espejo: %d corridas viejas borradas", sync.repo.podar_corridas())
             else:
                 r = sync.ronda()
                 cambios = sum(v.get("paginas", 0) for v in r.values() if isinstance(v, dict))
