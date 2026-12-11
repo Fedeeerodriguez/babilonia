@@ -183,3 +183,69 @@ def test_prospecto_por_falla_de_notion_se_reintenta(db, notion):
     assert _clasificar(db, "ana@x.com") == "prospecto"
     notion["por_email"] = {"ana@x.com": "cliente"}              # Notion vuelve
     assert _clasificar(db, "ana@x.com") == "cliente"
+
+
+# ───────────── asesor inactivo: sin acceso, solo puede pedir un ticket ─────────────
+
+def _asesor_guardado(db, estado):
+    from app.services.tomi import clasificador as c
+    c.guardar_clasificacion(db, WA, "ana@babilonia.mx", "registrado", "asesor", "Ana",
+                            "pid", {"Estado de Asesor": estado, "Correo": "ana@babilonia.mx"})
+
+
+def test_asesor_inactivo_en_notion_queda_sin_acceso(monkeypatch):
+    db = FakeDB()
+    _asesor_guardado(db, "Activo")                       # la copia guardada decía Activo
+    monkeypatch.setattr(nc, "estado_asesor", lambda tel=None, email=None: "Inactivo")
+    res = clf.clasificar(db, user_id=WA, mensaje_usuario="hola")
+    assert res["comando_2"] == "inactivo" and res["inactivo"] is True
+    assert "data" not in res                              # no se le pasan datos del asesor
+    assert "levantar un ticket" in res["nota_sistema"] and "crear_ticket_python" in res["nota_sistema"]
+    assert db.filas[WA]["comando_2"] == "asesor"          # el nivel guardado no se toca
+
+
+def test_asesor_activo_sigue_igual(monkeypatch):
+    db = FakeDB()
+    _asesor_guardado(db, "Activo")
+    monkeypatch.setattr(nc, "estado_asesor", lambda tel=None, email=None: "Líder")
+    res = clf.clasificar(db, user_id=WA, mensaje_usuario="hola")
+    assert res["comando_2"] == "asesor" and not res.get("inactivo")
+
+
+def test_si_notion_falla_se_usa_el_estado_guardado(monkeypatch):
+    db = FakeDB()
+    _asesor_guardado(db, "Activo")
+
+    def _falla(tel=None, email=None):
+        raise RuntimeError("Notion caído")
+
+    monkeypatch.setattr(nc, "estado_asesor", _falla)
+    assert clf.clasificar(db, user_id=WA, mensaje_usuario="hola")["comando_2"] == "asesor"
+    db2 = FakeDB()
+    _asesor_guardado(db2, "Inactivo")                     # y si ya figuraba inactivo, sigue bloqueado
+    assert clf.clasificar(db2, user_id=WA, mensaje_usuario="hola")["comando_2"] == "inactivo"
+
+
+def test_sin_estado_en_notion_no_se_bloquea(monkeypatch):
+    db = FakeDB()
+    _asesor_guardado(db, "")
+    monkeypatch.setattr(nc, "estado_asesor", lambda tel=None, email=None: None)
+    assert clf.clasificar(db, user_id=WA, mensaje_usuario="hola")["comando_2"] == "asesor"
+
+
+def test_vuelve_a_activo_y_recupera_el_acceso(monkeypatch):
+    db = FakeDB()
+    _asesor_guardado(db, "Activo")
+    estado = {"v": "Inactivo"}
+    monkeypatch.setattr(nc, "estado_asesor", lambda tel=None, email=None: estado["v"])
+    assert clf.clasificar(db, user_id=WA, mensaje_usuario="hola")["comando_2"] == "inactivo"
+    estado["v"] = "Activo"
+    assert clf.clasificar(db, user_id=WA, mensaje_usuario="hola")["comando_2"] == "asesor"
+
+
+def test_estudiante_o_cliente_no_se_ven_afectados(monkeypatch):
+    from app.services.tomi import clasificador as c
+    db = FakeDB()
+    c.guardar_clasificacion(db, WA, "x@y.com", "registrado", "cliente", "Cli", "pid", {})
+    monkeypatch.setattr(nc, "estado_asesor", lambda tel=None, email=None: "Inactivo")
+    assert clf.clasificar(db, user_id=WA, mensaje_usuario="hola")["comando_2"] == "cliente"
