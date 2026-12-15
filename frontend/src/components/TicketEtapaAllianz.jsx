@@ -20,6 +20,7 @@ export const MOTIVO_CECI = {
   rebote: 'Respuesta rebotada',
   guia_por_aprobar: 'Guía de aportación por aprobar',
   solicitud_tommy: 'Solicitud de trámite para revisar',
+  sin_novedades: 'Sin novedades, hay que reactivarlo'
 }
 
 const PROCESO = { largo: 'Proceso largo', corto: 'Proceso corto', tramite: 'Trámite', cobranza: 'Cobranza' }
