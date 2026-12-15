@@ -1316,6 +1316,25 @@ def buscar_asesor_por_telefono(core: str) -> List[Dict[str, Any]]:
     return _query(DB_ASESORES, {"property": "Teléfono", "phone_number": {"contains": core}})
 
 
+def estado_asesor(telefono: Optional[str] = None, email: Optional[str] = None) -> Optional[str]:
+    """'Estado de Asesor' en Notion (Líder/Estelares/Activo/Inactivo/En capacitación), por
+    teléfono y, si no aparece, por correo. None si no se encuentra o no tiene estado. Pide solo
+    esa propiedad (Asesores tiene muchos rollups) y usa la caché de Notion. Si Notion falla,
+    deja pasar la excepción: quien llama decide qué hacer."""
+    props = ["Estado de Asesor"]
+    core = tel_core(telefono)
+    filas: List[Dict[str, Any]] = []
+    if core:
+        filas = _query(DB_ASESORES, {"property": "Teléfono", "phone_number": {"contains": core}},
+                       props=props)
+    if not filas and email:
+        filas = buscar_asesor_por_email(email.strip().lower(), props=props)
+    if not filas:
+        return None
+    est = filas[0].get("Estado de Asesor")
+    return str(est).strip() if est else None
+
+
 def buscar_estudiante_por_telefono(core: str) -> List[Dict[str, Any]]:
     if not core:
         return []

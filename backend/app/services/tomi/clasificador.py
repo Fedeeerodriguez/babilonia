@@ -12,6 +12,7 @@ Flujo:
 
 Salida compatible con el AI Agent2:
   { "comando_1": "registrado"|"no registrado", "comando_2": "asesor|estudiante|cliente|prospecto" }
+  (más "inactivo" para un asesor que Notion marca como Inactivo: sin acceso, solo puede pedir un ticket)
 
 NIVEL FIJO (regla de negocio): el camino es estudiante → cliente Allianz → asesor. Una vez que
 un número tiene un nivel real (estudiante/cliente/asesor) ese nivel queda FIJO en todas las
@@ -234,6 +235,54 @@ def _modo_demo(db: Session, comando: tuple, user_id: str, user_nombre: Optional[
     return res
 
 
+# Asesores que ya no están en el programa: Notion ("Estado de Asesor" = Inactivo) manda. Tommy no
+# les da acceso a nada; solo les ofrece levantar un ticket. No se toca el nivel guardado: si
+# vuelven a estar activos, el próximo mensaje ya los trata como asesores.
+ESTADOS_SIN_ACCESO = {"inactivo", "inactiva"}
+
+NOTA_ASESOR_INACTIVO = (
+    "ASESOR INACTIVO (regla dura, máxima prioridad). Esta persona figura como INACTIVA en Babilonia "
+    "y ya NO tiene acceso. NO consultes ninguna base de datos ni herramienta (cartera, avance, "
+    "comisiones, citas, cobranza, tickets de otros): solo puedes usar crear_ticket_python, y solo si "
+    "ella acepta. Responde, en tuteo y con calidez, algo como: \"No estás activo/a, lamento no poder "
+    "ayudarte. Si quieres puedo levantar un ticket por ti.\" Si dice que sí, levanta el ticket con lo "
+    "que pidió y confírmale que el equipo lo revisará. Si insiste en otra cosa, repite amablemente "
+    "que no puedes ayudarla y ofrece el ticket. No des datos de clientes, cifras ni información interna."
+)
+
+
+def estado_asesor_actual(res: Dict[str, Any], user_id: Optional[str]) -> Optional[str]:
+    """Estado del asesor en Notion, mirado en vivo (caché corta de Notion); si Notion falla o no lo
+    encuentra, el que traía la clasificación guardada. None si no hay dato."""
+    data = res.get("data")
+    if isinstance(data, str):                      # según el driver, el jsonb llega como texto
+        try:
+            data = json.loads(data)
+        except ValueError:
+            data = {}
+    data = data if isinstance(data, dict) else {}
+    previo = (data.get("Estado de Asesor") or "").strip() or None
+    try:
+        en_vivo = nc.estado_asesor(user_id, res.get("email") or data.get("Correo"))
+    except Exception:  # noqa: BLE001 — ante falla de Notion no se bloquea a nadie por error
+        return previo
+    return en_vivo or previo
+
+
+def _bloquear_si_inactivo(res: Dict[str, Any], user_id: Optional[str]) -> Dict[str, Any]:
+    """Si quien escribe es un asesor inactivo, devuelve la respuesta restringida (sin datos del
+    asesor, `comando_2` = "inactivo"). En cualquier otro caso devuelve `res` sin cambios."""
+    if str(res.get("comando_2", "")).strip().lower() != "asesor" or demo.es_demo(res):
+        return res
+    estado = estado_asesor_actual(res, user_id)
+    if (estado or "").strip().lower() not in ESTADOS_SIN_ACCESO:
+        return res
+    return {"comando_1": "registrado", "comando_2": "inactivo", "inactivo": True,
+            "email": res.get("email"), "user_id": res.get("user_id") or user_id,
+            "user_nombre": res.get("user_nombre"), "fuente": "asesor_inactivo",
+            "nota_sistema": NOTA_ASESOR_INACTIVO}
+
+
 def clasificar(
     db: Session,
     *,
@@ -257,6 +306,7 @@ def clasificar(
         return res
     res = _clasificar(db, user_id=user_id, mensaje_usuario=mensaje_usuario, email=email,
                       user_nombre=user_nombre, force=force)
+    res = _bloquear_si_inactivo(res, user_id)
     # En modo demo, "¿qué puedo pedir?" / "MENU" → Tommy manda la lista fija de peticiones.
     if demo.es_demo(res) and demo.pide_lista(mensaje_usuario):
         res["nota_sistema"] = demo.NOTA_LISTA.format(lista=demo.lista_peticiones())
