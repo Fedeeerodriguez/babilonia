@@ -644,3 +644,88 @@ export function SolicitudTommy({ t, onListo }) {
     </div>
   )
 }
+
+// Re-exigir a Allianz: Ceci lee el correo del ticket y, si Allianz no contestó lo que pedimos, le pide al agente
+// que redacte la respuesta. El agente solo propone: Ceci revisa/edita el texto y recién con "Enviar" se encola
+// el correo en el hilo del ticket (queda con su visto bueno; sale en el próximo ciclo, respetando el interruptor).
+export function ReexigirAllianz({ t, onListo }) {
+  const [abierto, setAbierto] = useState(false)
+  const [instruccion, setInstruccion] = useState('')
+  const [cuerpo, setCuerpo] = useState(null)       // null = todavía sin borrador
+  const [nota, setNota] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if ((t.estado || '') === 'resuelto' || !t.correo) return null
+  const yaPendiente = (t.acciones || []).some(a =>
+    a.tipo_accion === 'enviar_a_allianz' && ['sugerida', 'pendiente_ceci'].includes(a.estado))
+
+  const redactar = async () => {
+    setBusy(true); setError(null)
+    try {
+      const r = await tapi.post(`/api/tickets-allianz/${t.id}/reexigir/borrador`, { instruccion: instruccion.trim() || null })
+      setCuerpo(r.data.cuerpo); setNota(r.data.nota || '')
+    } catch (err) {
+      setError(err.response?.data?.detail || 'No se pudo redactar el correo.')
+    } finally { setBusy(false) }
+  }
+  const enviar = async () => {
+    if (!window.confirm('¿Enviar este correo a Allianz en el hilo del ticket? Sale en el próximo ciclo.')) return
+    setBusy(true); setError(null)
+    try {
+      await tapi.post(`/api/tickets-allianz/${t.id}/reexigir`, { cuerpo, usuario: usuarioActual() })
+      setAbierto(false); setCuerpo(null); setInstruccion(''); setNota('')
+      onListo?.('Re-exigencia aprobada: sale en el próximo ciclo')
+    } catch (err) {
+      setError(err.response?.data?.detail || 'No se pudo enviar.')
+    } finally { setBusy(false) }
+  }
+
+  if (!abierto) {
+    return (
+      <div className="px-5 pt-3 flex items-center gap-2">
+        <button id={`reexigir-${t.id}`} disabled={yaPendiente} onClick={() => setAbierto(true)}
+          className="text-[12px] text-cobalt-700 flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed">
+          <Mail size={13} /> Re-exigir a Allianz
+        </button>
+        {yaPendiente && <span className="text-[12px] text-muted">ya hay un correo a Allianz esperando salir</span>}
+      </div>
+    )
+  }
+  return (
+    <div className="mx-5 mt-3 rounded-lg border border-cobalt-200 bg-cobalt-50/40 p-3.5">
+      <div className="text-[11px] uppercase tracking-wider text-cobalt-700 mb-2">Re-exigir a Allianz</div>
+      {cuerpo === null ? (
+        <>
+          <label htmlFor={`reex-ins-${t.id}`} className="text-[12px] text-muted block mb-1">
+            Después de leer el correo de arriba, ¿qué querés que pida el agente? (opcional)
+          </label>
+          <textarea id={`reex-ins-${t.id}`} value={instruccion} onChange={e => setInstruccion(e.target.value)} maxLength={500}
+            placeholder="Ej.: que confirmen el estatus y manden la póliza emitida"
+            className="w-full text-[13px] border border-border rounded-lg p-2 bg-white/80 min-h-[60px]" />
+          <div className="flex gap-2 mt-2">
+            <button disabled={busy} onClick={redactar} className="btn-primary text-[12px] px-3 py-1.5 disabled:opacity-50">
+              {busy ? 'Redactando…' : 'Que el agente lo redacte'}
+            </button>
+            <button onClick={() => setAbierto(false)} className="text-[12px] px-3 py-1.5 text-muted">Cancelar</button>
+          </div>
+        </>
+      ) : (
+        <>
+          {nota && <div className="text-[12px] text-muted mb-1.5">Criterio del agente: {nota}</div>}
+          <label htmlFor={`reex-cuerpo-${t.id}`} className="text-[12px] text-muted block mb-1">
+            Correo a Allianz (podés editarlo antes de enviarlo)
+          </label>
+          <textarea id={`reex-cuerpo-${t.id}`} value={cuerpo} onChange={e => setCuerpo(e.target.value)}
+            className="w-full text-[13px] border border-border rounded-lg p-2 bg-white/80 min-h-[160px]" />
+          <div className="flex gap-2 mt-2">
+            <button disabled={busy || cuerpo.trim().length < 20} onClick={enviar}
+              className="btn-primary text-[12px] px-3 py-1.5 disabled:opacity-50">Enviar a Allianz</button>
+            <button disabled={busy} onClick={redactar} className="text-[12px] px-3 py-1.5 text-cobalt-700">Redactar de nuevo</button>
+            <button onClick={() => setAbierto(false)} className="text-[12px] px-3 py-1.5 text-muted">Cancelar</button>
+          </div>
+        </>
+      )}
+      {error && <div className="mt-2 text-[12px] text-rose-600">{error}</div>}
+    </div>
+  )
+}

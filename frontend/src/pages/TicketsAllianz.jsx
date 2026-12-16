@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import tapi, { ticketsAllianzConfigurada } from '../utils/ticketsAllianzApi'
 import {
-  AbrirTramite, AprobarCorreo, AsignarIdentificacion, EnvioFallido, GuiaAportacion, LineaTiempo, MarcarEnviado, ResumenEtapa,
+  AbrirTramite, AprobarCorreo, AsignarIdentificacion, EnvioFallido, GuiaAportacion, LineaTiempo, MarcarEnviado, ReexigirAllianz, ResumenEtapa,
   SolicitudTommy,
 } from '../components/TicketEtapaAllianz'
 
@@ -408,6 +408,7 @@ export default function TicketsAllianz() {
               <GuiaAportacion key={`guia-${t.id}-${t.guia_pendiente?.version}`} t={t}
                 onListo={(m) => { setMsg({ ok: true, text: `${m || 'Listo'} ✓` }); load() }} />
               <MarcarEnviado t={t} onListo={() => { setMsg({ ok: true, text: 'Marcado como enviado ✓' }); load() }} />
+              <ReexigirAllianz t={t} onListo={(m) => { setMsg({ ok: true, text: `${m} ✓` }); load() }} />
               {t.etapa && <LineaTiempo ticketId={t.id} />}
 
               {/* 1. Qué decía el correo */}
