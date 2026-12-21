@@ -105,6 +105,10 @@ def _query_todo(filtro: Dict[str, Any], orden: Optional[List[Dict[str, Any]]] = 
     """Consulta 'Eventos Calendly' SIN caché (el vigilante necesita datos frescos)."""
     if not nc.DB_EVENTOS_CALENDLY:
         return []
+    if nc.espejo.modo() == "espejo":  # el espejo se actualiza en segundos y no gasta cuota de Notion
+        filas = nc.espejo.consultar(nc.DB_EVENTOS_CALENDLY, filtro, 100 * max_paginas, sorts=orden, con_edit=True)
+        if filas is not None:
+            return filas
     out: List[Dict[str, Any]] = []
     cursor = None
     for _ in range(max_paginas):

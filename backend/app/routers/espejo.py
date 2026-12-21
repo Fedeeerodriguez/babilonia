@@ -3,6 +3,7 @@
   POST /api/notion/webhook       Notion avisa que una página cambió → se encola y el worker la vuelve
                                  a leer (el aviso nunca se toma como dato). Firma X-Notion-Signature.
   GET  /api/tomi/espejo/estado   último sync por base, atraso y pedidos a Notion (X-Tomi-Key)
+  GET  /api/tomi/espejo/lectura  modo de lectura (notion|sombra|espejo), contadores y diferencias (X-Tomi-Key)
   GET  /api/tomi/espejo/token-webhook   el token de verificación que mandó Notion (X-Tomi-Key),
                                  para pegarlo en Notion al crear la suscripción.
 
@@ -79,6 +80,23 @@ def estado_espejo(x_tomi_key: Optional[str] = Header(default=None)):
                       "vieja": atraso is None or atraso > int(os.getenv("ESPEJO_VIEJA_SEG", "600"))})
     return {"bases": bases, "viejas": [b["slug"] for b in bases if b["vieja"]],
             "pedidos_notion_ultima_hora": repo.pedidos_ultima_hora(), "paginas": repo.contar_paginas()}
+
+
+@router.get("/api/tomi/espejo/lectura")
+def lectura_espejo(x_tomi_key: Optional[str] = Header(default=None)):
+    """Cómo le va a la lectura desde el espejo: modo, contadores y las últimas diferencias que encontró el
+    modo sombra (solo ids y nombres de propiedades, sin datos de personas). Ver LECTURA_ESPEJO."""
+    _auth(x_tomi_key)
+    from app.services.tomi import lectura_espejo as le
+    from app.services.tomi.cache import notion_cache
+    dif = []
+    try:
+        dif = _get_repo()._ejecutar(
+            "select consulta, parametros, notion, espejo, creado_en from notion_espejo.diferencias "
+            "order by id desc limit 30", filas=True)
+    except Exception as e:  # noqa: BLE001
+        log.warning("espejo: no pude leer las diferencias: %s", type(e).__name__)
+    return {"lectura": le.stats(), "cache": notion_cache.stats(), "diferencias": dif}
 
 
 @router.get("/api/tomi/espejo/token-webhook")

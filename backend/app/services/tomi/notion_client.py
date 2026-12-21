@@ -18,15 +18,20 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from notion_client import Client
 from notion_client.errors import APIResponseError
 
+from app.services.tomi import lectura_espejo as espejo
 from app.services.tomi.cache import notion_cache, hash_key
 from app.services.tomi.circuit import CircuitBreaker, CircuitOpenError
 
 log = logging.getLogger("tomi.notion")
+
+# Lo que sale del espejo se cachea poco: se actualiza en segundos y consultarlo es barato.
+TTL_ESPEJO = int(os.getenv("ESPEJO_CACHE_TTL", "30"))
 
 NOTION_TOKEN = os.getenv("NOTION_TOKEN", "")
 
@@ -308,6 +313,12 @@ def _resolve_page_id(page_id: str) -> Dict[str, Any]:
     cached_val = notion_cache.get(cache_key)
     if cached_val is not None:
         return cached_val
+    if espejo.modo() == "espejo":
+        fila = espejo.paginas_por_ids([page_id]).get(espejo._uuid(page_id))
+        if fila is not None:
+            result = {"id": page_id, "name": fila.get("_title"), "url": fila.get("_url")}
+            notion_cache.set(cache_key, result, ttl=TTL_ESPEJO)
+            return result
     try:
         page = _retry_429(_client().pages.retrieve, page_id=page_id)
         result = {
@@ -327,6 +338,10 @@ def _resolve_page_full(page_id: str, extract_props: Optional[List[str]] = None) 
     # Cachear el page completo (sin filtrar props — el filtrado es trivial)
     cache_key = f"page_full:{page_id}"
     cached_full = notion_cache.get(cache_key)
+    if cached_full is None and espejo.modo() == "espejo":
+        cached_full = espejo.paginas_por_ids([page_id]).get(espejo._uuid(page_id))
+        if cached_full is not None:
+            notion_cache.set(cache_key, cached_full, ttl=TTL_ESPEJO)
     if cached_full is None:
         try:
             page = _retry_429(_client().pages.retrieve, page_id=page_id)
@@ -340,6 +355,20 @@ def _resolve_page_full(page_id: str, extract_props: Optional[List[str]] = None) 
     return cached_full
 
 
+def _precargar_paginas(ids: List[str]) -> None:
+    """Con el espejo, trae de una sola consulta las páginas que se van a resolver una por una (relaciones),
+    y las deja en la caché para que `_resolve_page_*` no haga ningún pedido."""
+    if espejo.modo() != "espejo":
+        return
+    faltan = [i for i in ids if notion_cache.get(f"page_full:{i}") is None]
+    if not faltan:
+        return
+    for pid, fila in espejo.paginas_por_ids(faltan).items():
+        notion_cache.set(f"page_full:{pid}", fila, ttl=TTL_ESPEJO)
+        notion_cache.set(f"page_id:{pid}", {"id": pid, "name": fila.get("_title"), "url": fila.get("_url")},
+                         ttl=TTL_ESPEJO)
+
+
 def expandir_ids_full(
     ids: List[str],
     extract_props: Optional[List[str]] = None,
@@ -351,6 +380,7 @@ def expandir_ids_full(
     if not ids:
         return []
     ids = ids[:max_ids]
+    _precargar_paginas(ids)
     from concurrent.futures import ThreadPoolExecutor
     out: List[Dict[str, Any]] = [None] * len(ids)  # type: ignore
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
@@ -401,6 +431,7 @@ def resolver_relaciones(
             break
     if not all_ids:
         return rows
+    _precargar_paginas(list(all_ids))
     from concurrent.futures import ThreadPoolExecutor
     cache: Dict[str, Dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
@@ -439,6 +470,15 @@ def _query(
     if not db_id:
         return []
     cache_key = f"query:{hash_key(db_id, filt, page_size, tuple(props) if props else None)}"
+    modo = espejo.modo()
+    if modo == "espejo":
+        hit = notion_cache.get("esp:" + cache_key)
+        if hit is not None:
+            return hit
+        filas = espejo.consultar(db_id, filt, page_size)
+        if filas is not None:
+            notion_cache.set("esp:" + cache_key, filas, ttl=TTL_ESPEJO)
+            return filas
     cached_val = notion_cache.get(cache_key)
     if cached_val is not None:
         return cached_val
@@ -450,9 +490,12 @@ def _query(
             ids = _prop_ids(db_id, props)
             if ids:
                 kwargs["filter_properties"] = ids
+        t0 = time.time()
         resp = _retry_429(_client().databases.query, **kwargs)
         result = [_flatten_props(p) for p in resp.get("results", [])]
         notion_cache.set(cache_key, result)
+        if modo == "sombra":
+            espejo.sombra("query", db_id, filt, page_size, result, (time.time() - t0) * 1000)
         return result
     except APIResponseError as e:
         log.error("Notion query falló db=%s: %s", db_id, e)
@@ -472,12 +515,22 @@ def _query_paged(
     if not db_id:
         return []
     cache_key = f"queryall:{hash_key(db_id, filt, page_size, tuple(props) if props else None, max_pages)}"
+    modo = espejo.modo()
+    if modo == "espejo":
+        hit = notion_cache.get("esp:" + cache_key)
+        if hit is not None:
+            return hit
+        filas = espejo.consultar(db_id, filt, page_size * max_pages)
+        if filas is not None:
+            notion_cache.set("esp:" + cache_key, filas, ttl=TTL_ESPEJO)
+            return filas
     cached_val = notion_cache.get(cache_key)
     if cached_val is not None:
         return cached_val
     out: List[Dict[str, Any]] = []
     cursor: Optional[str] = None
     ids = _prop_ids(db_id, props) if props else []
+    t0 = time.time()
     try:
         for _ in range(max_pages):
             kwargs: Dict[str, Any] = {"database_id": db_id, "page_size": page_size}
@@ -497,6 +550,8 @@ def _query_paged(
     except APIResponseError as e:
         log.error("Notion query paginada falló db=%s: %s", db_id, e)
     notion_cache.set(cache_key, out)
+    if modo == "sombra":
+        espejo.sombra("query_paged", db_id, filt, page_size * max_pages, out, (time.time() - t0) * 1000)
     return out
 
 
@@ -635,9 +690,13 @@ def tickets_allianz_sin_cliente(page_size: int = 100, max_pages: int = 30) -> Li
     """
     if not DB_TICKETS_ALLIANZ:
         return []
+    filt = {"property": "Clientes General", "relation": {"is_empty": True}}
+    if espejo.modo() == "espejo":
+        filas = espejo.consultar(DB_TICKETS_ALLIANZ, filt, page_size * max_pages)
+        if filas is not None:
+            return filas
     out: List[Dict[str, Any]] = []
     cursor: Optional[str] = None
-    filt = {"property": "Clientes General", "relation": {"is_empty": True}}
     for _ in range(max_pages):
         kwargs: Dict[str, Any] = {"database_id": DB_TICKETS_ALLIANZ, "page_size": page_size, "filter": filt}
         if cursor:
@@ -659,6 +718,11 @@ def listar_clientes_general(page_size: int = 100, max_pages: int = 80) -> List[D
     Sirve para indexar y sugerir el cliente probable de un trámite huérfano."""
     if not DB_CLIENTES:
         return []
+    if espejo.modo() == "espejo":
+        filas = espejo.consultar(DB_CLIENTES, None, page_size * max_pages)
+        if filas is not None:
+            return [{"id": f.get("_id"), "nombre": f.get("Nombre del Cliente"), "correo": f.get("Correo"),
+                     "url": f.get("_url")} for f in filas]
     out: List[Dict[str, Any]] = []
     cursor: Optional[str] = None
     for _ in range(max_pages):
@@ -1417,13 +1481,23 @@ def _query_simple(db_id: str, conditions: List[Dict[str, Any]], limit: int = 20,
     """Helper genérico: arma filter AND con N condiciones y devuelve flattened."""
     if not db_id:
         return []
+    filt = (conditions[0] if len(conditions) == 1 else {"and": conditions}) if conditions else None
+    modo = espejo.modo()
+    if modo == "espejo":
+        filas = espejo.consultar(db_id, filt, min(limit, 100), sorts=sorts)
+        if filas is not None:
+            return filas
     kwargs: Dict[str, Any] = {"database_id": db_id, "page_size": min(limit, 100)}
-    if conditions:
-        kwargs["filter"] = conditions[0] if len(conditions) == 1 else {"and": conditions}
+    if filt:
+        kwargs["filter"] = filt
     if sorts:
         kwargs["sorts"] = sorts
+    t0 = time.time()
     resp = _retry_429(_client().databases.query, **kwargs)
-    return [_flatten_props(p) for p in resp.get("results", [])[:limit]]
+    out = [_flatten_props(p) for p in resp.get("results", [])[:limit]]
+    if modo == "sombra":
+        espejo.sombra("query_simple", db_id, filt, min(limit, 100), out, (time.time() - t0) * 1000, sorts=sorts)
+    return out
 
 
 def buscar_renovaciones(*, poliza: Optional[str] = None, email_asesor: Optional[str] = None,

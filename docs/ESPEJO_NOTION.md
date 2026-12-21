@@ -58,3 +58,28 @@ El formato de `paginas.props` es el mismo que devuelve hoy `notion_client._flatt
    - último sync, atraso y si está vieja;
    - páginas copiadas;
    - pedidos a Notion en la última hora.
+
+## Lectura desde el espejo (Tommy)
+
+`app/services/tomi/lectura_espejo.py` traduce los filtros de Notion que ya usa Tommy a SQL sobre `paginas.props`
+y devuelve las mismas filas aplanadas, así `notion_client` no cambia su lógica. Interruptor `LECTURA_ESPEJO`:
+
+| Valor | Qué hace |
+|---|---|
+| `notion` (default) | Como siempre: Notion directo. |
+| `sombra` | Responde Notion y, en segundo plano, repite la consulta en el espejo y compara. Las diferencias (ids y nombres de propiedades, sin datos) quedan en `notion_espejo.diferencias` y en `GET /api/tomi/espejo/lectura`. |
+| `espejo` | Responde el espejo. Si no puede (sin conexión, base con más de `ESPEJO_MAX_ATRASO_SEG` sin sincronizar, filtro que no sabe traducir) usa Notion como respaldo. Nunca devuelve un error a Tommy. |
+
+Pasos para encenderlo:
+1. Verificar el espejo: `python scripts/verificar_espejo.py` (conteos por base y una muestra contra Notion).
+2. `LECTURA_ESPEJO=sombra` unos días. Mirar `/api/tomi/espejo/lectura`: `distintas` debería ser casi 0. Las
+   diferencias de fórmulas y rollups que Notion recalcula sin editar la página (p. ej. "Días de Atraso Actuales")
+   son esperables y se refrescan en la carga completa nocturna.
+3. `LECTURA_ESPEJO=espejo`. Para volver atrás, `notion` y reiniciar.
+
+Las escrituras (tickets, vincular, columnas de citas) siguen yendo a Notion; el webhook las trae al espejo en segundos.
+Los teléfonos se buscan por dígitos (aunque estén guardados con +52 o espacios).
+
+### Caché en Redis
+Con `REDIS_URL`, `cache.py` suma un segundo nivel compartido entre los workers: una consulta que hizo un worker
+la reutilizan los demás y sobrevive a un redeploy. Si Redis se cae, la caché sigue en memoria sin errores.
