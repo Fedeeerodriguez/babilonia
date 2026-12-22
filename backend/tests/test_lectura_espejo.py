@@ -51,7 +51,7 @@ def test_lo_buscado_nunca_se_pega_en_el_sql():
 
 def test_contiene_escapa_los_comodines():
     _, args = le.traducir({"property": "Póliza", "title": {"contains": "PLU3-4_08%"}})
-    assert args[-1] == "%PLU3-4\\_08\\%%"
+    assert args[-1] == "%plu3-4\\_08\\%%"
 
 
 def test_telefono_se_busca_por_digitos():
@@ -328,3 +328,12 @@ def test_ttl_corto_en_memoria_vence():
     c.set("k", 1, ttl=0)
     time.sleep(0.01)
     assert c.get("k") is None
+
+
+def test_contains_ignora_acentos_y_mayusculas():
+    """Notion busca "garcia" y encuentra "García": el espejo tiene que hacer lo mismo."""
+    sql, params = le.traducir({"property": "Nombre Cliente", "rich_text": {"contains": "García"}})
+    assert "translate(lower(" in sql
+    assert "garcia" in params[-1] and "í" not in params[-1] and "G" not in params[-1]
+    sql2, params2 = le.traducir({"property": "Nombre Cliente", "rich_text": {"starts_with": "ÁNGEL"}})
+    assert params2[-1] == "angel%"

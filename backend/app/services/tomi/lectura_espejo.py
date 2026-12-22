@@ -53,6 +53,19 @@ def _like(texto: str, prefijo: bool = True, sufijo: bool = True) -> str:
     return ("%" if prefijo else "") + esc + ("%" if sufijo else "")
 
 
+_CON_ACENTO = "áàäâãéèëêíìïîóòöôõúùüûñç"
+_SIN_ACENTO = "aaaaaeeeeiiiiooooouuuunc"
+
+
+def _plegar(texto: str) -> str:
+    """Minúsculas y sin acentos: así busca Notion ("garcia" encuentra "García")."""
+    return texto.lower().translate(str.maketrans(_CON_ACENTO, _SIN_ACENTO))
+
+
+def _plegar_sql(expr: str) -> str:
+    return f"translate(lower({expr}), '{_CON_ACENTO}', '{_SIN_ACENTO}')"
+
+
 def _uuid(v: str) -> str:
     v = str(v).strip()
     if _UUID32.match(v):
@@ -81,13 +94,13 @@ def _cond_texto(tipo: str, prop: str, op: str, valor: Any) -> Tuple[str, list]:
             # Un teléfono se busca por dígitos: no importa si está guardado con +52, espacios o guiones.
             cond = f"regexp_replace({v}, '\\D', '', 'g') like %s"
         else:
-            cond = f"{v} ilike %s"
-        args = [prop, _like(valor)]
+            cond = f"{_plegar_sql(v)} like %s"
+        args = [prop, _like(_plegar(valor))]
         return (cond if op == "contains" else f"not ({cond})"), args
     if op == "starts_with":
-        return f"{v} ilike %s", [prop, _like(valor, prefijo=False)]
+        return f"{_plegar_sql(v)} like %s", [prop, _like(_plegar(valor), prefijo=False)]
     if op == "ends_with":
-        return f"{v} ilike %s", [prop, _like(valor, sufijo=False)]
+        return f"{_plegar_sql(v)} like %s", [prop, _like(_plegar(valor), sufijo=False)]
     raise NoSoportado(f"{tipo}.{op}")
 
 
