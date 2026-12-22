@@ -14,14 +14,14 @@ DB_EMI = "aaaaaaaa-0000-0000-0000-000000000001"
 DB_CLI = "aaaaaaaa-0000-0000-0000-000000000002"
 
 
-def pagina(pid, editada, poliza="PLU3-408444", cliente_rel=(), db=DB_EMI, archivada=False):
+def pagina(pid, editada, poliza="PLU3-408444", cliente_rel=(), db=DB_EMI, archivada=False, creada="2026-10-01T00:00:00.000Z", atraso=12):
     return {
-        "id": pid, "url": f"https://notion.so/{pid}", "created_time": "2026-10-01T00:00:00.000Z",
+        "id": pid, "url": f"https://notion.so/{pid}", "created_time": creada,
         "last_edited_time": editada, "archived": archivada, "parent": {"database_id": db},
         "properties": {
             "Número de Póliza": {"type": "title", "title": [{"plain_text": poliza}]},
             "Correo Cliente": {"type": "email", "email": "ana@mail.com"},
-            "Días de Atraso Actuales": {"type": "formula", "formula": {"type": "number", "number": 12}},
+            "Días de Atraso Actuales": {"type": "formula", "formula": {"type": "number", "number": atraso}},
             "Cliente": {"type": "relation", "relation": [{"id": r} for r in cliente_rel]},
             "Estado ": {"type": "status", "status": {"name": "Vigente"}},
         },
@@ -56,6 +56,9 @@ class HttpFalso:
         desde = ((cuerpo or {}).get("filter") or {}).get("last_edited_time", {}).get("on_or_after")
         if desde:
             filas = [p for p in filas if p["last_edited_time"] >= desde.replace("+00:00", "Z")]
+        creada = ((cuerpo or {}).get("filter") or {}).get("created_time", {}).get("on_or_after")
+        if creada:
+            filas = [p for p in filas if p["created_time"] >= creada]
         ini = int((cuerpo or {}).get("start_cursor") or 0)
         trozo = filas[ini:ini + self.por_pagina]
         mas = ini + self.por_pagina < len(filas)
@@ -207,3 +210,32 @@ def test_corte_de_red_se_reintenta():
         return real(metodo, url, cuerpo)
     sync.api._http = con_corte
     assert sync.carga_completa("emisiones")["ok"] and "p1" in repo.paginas
+
+
+def test_refresco_trae_calculados_de_paginas_recientes_sin_cambiar_la_fecha_de_edicion():
+    ahora = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+    vieja = pagina("v1", "2026-10-01T10:00:00.000Z", creada="2026-10-01T00:00:00.000Z", atraso=1)
+    nueva = pagina("n1", "2026-12-22T10:00:00.000Z", creada="2026-12-22T09:00:00.000Z", atraso=0)
+    sync, repo, http = armar([vieja, nueva])
+    sync.carga_completa("emisiones")
+    assert repo.paginas["n1"]["props"]["Días de Atraso Actuales"] == 0
+    # Notion recalcula la fórmula sin tocar last_edited_time.
+    nueva["properties"]["Días de Atraso Actuales"]["formula"]["number"] = 7
+    vieja["properties"]["Días de Atraso Actuales"]["formula"]["number"] = 99
+    antes = repo.bases["emisiones"]["ultimo_edit_visto"]
+    assert sync.refrescar_calculados("emisiones", ahora) == 1
+    assert repo.paginas["n1"]["props"]["Días de Atraso Actuales"] == 7      # la reciente se actualizó
+    assert repo.paginas["v1"]["props"]["Días de Atraso Actuales"] == 1      # la vieja espera a la carga nocturna
+    assert repo.bases["emisiones"]["ultimo_edit_visto"] == antes
+
+
+def test_refresco_no_se_repite_antes_de_tiempo_y_un_error_no_frena_la_ronda():
+    ahora = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+    sync, repo, http = armar([pagina("n1", "2026-12-22T10:00:00.000Z", creada="2026-12-22T09:00:00.000Z")])
+    sync.carga_completa("emisiones")
+    assert sync.refrescar_calculados("emisiones", ahora) == 1
+    assert sync.refrescar_calculados("emisiones", ahora.replace(minute=5)) == 0   # a los 5 min: todavía no
+    assert sync.refrescar_calculados("emisiones", ahora.replace(minute=11)) == 1  # a los 11: sí
+    http.errores = [404]
+    assert sync.refrescar_calculados("emisiones", ahora.replace(hour=13)) == 0    # falla sin lanzar
+    assert sync.incremental("emisiones")["ok"]

@@ -73,13 +73,17 @@ class NotionAPI:
     def pagina(self, page_id: str) -> dict:
         return self.pedir("GET", f"pages/{page_id}")
 
-    def paginas(self, db_id: str, editadas_desde: Optional[str] = None) -> Iterator[dict]:
-        """Todas las páginas de la base (o las editadas desde una fecha ISO), de a 100."""
+    def paginas(self, db_id: str, editadas_desde: Optional[str] = None,
+                creadas_desde: Optional[str] = None) -> Iterator[dict]:
+        """Todas las páginas de la base, las editadas desde una fecha ISO o las creadas desde una fecha ISO, de a 100."""
         cuerpo: dict[str, Any] = {"page_size": 100,
                                   "sorts": [{"timestamp": "last_edited_time", "direction": "ascending"}]}
         if editadas_desde:
             cuerpo["filter"] = {"timestamp": "last_edited_time",
                                 "last_edited_time": {"on_or_after": editadas_desde}}
+        elif creadas_desde:
+            cuerpo["filter"] = {"timestamp": "created_time",
+                                "created_time": {"on_or_after": creadas_desde}}
         cursor = None
         while True:
             if cursor:

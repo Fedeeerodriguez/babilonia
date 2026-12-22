@@ -83,3 +83,13 @@ Los teléfonos se buscan por dígitos (aunque estén guardados con +52 o espacio
 ### Caché en Redis
 Con `REDIS_URL`, `cache.py` suma un segundo nivel compartido entre los workers: una consulta que hizo un worker
 la reutilizan los demás y sobrevive a un redeploy. Si Redis se cae, la caché sigue en memoria sin errores.
+
+## Refresco de fórmulas y rollups en páginas recientes
+
+Notion recalcula fórmulas y rollups (p. ej. `Asesor`, `Cerrador`, `Días de Atraso Actuales`) sin cambiar
+`last_edited_time`, así que el incremental no los ve y quedaban desactualizados hasta la carga nocturna.
+Para las páginas **creadas en las últimas 24 h**, el worker las vuelve a leer cada 10 min (solo después de un
+incremental exitoso; si falla, no frena la ronda). Las páginas más viejas se siguen corrigiendo en la carga nocturna.
+
+- `ESPEJO_REFRESCO_HORAS` (24): ventana de páginas recientes. `0` apaga el refresco.
+- `ESPEJO_REFRESCO_CADA_MIN` (10): cada cuánto se repite por base.
