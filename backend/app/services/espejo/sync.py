@@ -26,6 +26,12 @@ from .notion_api import NotionAPI
 log = logging.getLogger(__name__)
 
 SOLAPE = timedelta(minutes=2)
+
+# Las fórmulas y rollups (p. ej. "Asesor", "Días de Atraso") se recalculan en Notion sin tocar
+# last_edited_time: el incremental no los ve. En las páginas recién creadas es donde más cambian, así que
+# se vuelven a leer las de las últimas REFRESCO_HORAS horas cada REFRESCO_CADA_MIN minutos.
+REFRESCO_HORAS = float(os.getenv("ESPEJO_REFRESCO_HORAS", "24"))
+REFRESCO_CADA_MIN = float(os.getenv("ESPEJO_REFRESCO_CADA_MIN", "10"))
 _META = ("_id", "_url", "_title")
 
 
@@ -86,6 +92,7 @@ class Sincronizador:
         self.api = api or NotionAPI()
         self.bases = bases if bases is not None else bases_configuradas()
         self._ids_a_slug = {v.replace("-", ""): k for k, v in self.bases.items()}
+        self._ultimo_refresco: dict[str, datetime] = {}
 
     def _guardar(self, slug: str, paginas: Iterable[dict], lote: int = 200) -> tuple[int, Optional[str], set]:
         n, ultimo, vistos, buf = 0, None, set(), []
@@ -147,7 +154,27 @@ class Sincronizador:
                 campos["ultimo_edit_visto"] = max(_iso(ultimo), _iso(base["ultimo_edit_visto"]))
             self.repo.marcar_base(slug, **campos)
             return {"paginas": n}
-        return self._correr("incremental", slug, hacer)
+        r = self._correr("incremental", slug, hacer)
+        if r.get("ok"):
+            r["refrescadas"] = self.refrescar_calculados(slug)
+        return r
+
+    def refrescar_calculados(self, slug: str, ahora: Optional[datetime] = None) -> int:
+        """Relee las páginas creadas hace poco para traer fórmulas y rollups recalculados. Nunca falla la ronda."""
+        if REFRESCO_HORAS <= 0:
+            return 0
+        ahora = ahora or datetime.now(timezone.utc)
+        ult = self._ultimo_refresco.get(slug)
+        if ult and ahora - ult < timedelta(minutes=REFRESCO_CADA_MIN):
+            return 0
+        self._ultimo_refresco[slug] = ahora
+        try:
+            desde = (ahora - timedelta(hours=REFRESCO_HORAS)).isoformat().replace("+00:00", "Z")
+            n, _, _ = self._guardar(slug, self.api.paginas(self.bases[slug], creadas_desde=desde))
+            return n
+        except Exception:  # noqa: BLE001 — es un refuerzo: si falla, el incremental normal sigue valiendo
+            log.warning("espejo: refresco de calculados de %s falló", slug, exc_info=True)
+            return 0
 
     def procesar_pendientes(self, limite: int = 50) -> dict:
         hechos = 0
