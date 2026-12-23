@@ -337,3 +337,52 @@ def test_contains_ignora_acentos_y_mayusculas():
     assert "garcia" in params[-1] and "í" not in params[-1] and "G" not in params[-1]
     sql2, params2 = le.traducir({"property": "Nombre Cliente", "rich_text": {"starts_with": "ÁNGEL"}})
     assert params2[-1] == "angel%"
+
+
+def test_ejecutar_reintenta_una_vez_si_el_pooler_corto_la_conexion(monkeypatch):
+    import psycopg2
+    llamadas = []
+
+    def una_vez(sql, args, timeout_ms):
+        llamadas.append(1)
+        if len(llamadas) == 1:
+            raise psycopg2.OperationalError("server closed the connection unexpectedly")
+        return [{"ok": 1}]
+    monkeypatch.setattr(le, "_ejecutar_una_vez", una_vez)
+    assert le._ejecutar("select 1") == [{"ok": 1}] and len(llamadas) == 2
+
+
+def test_ejecutar_no_reintenta_si_la_consulta_paso_el_tope_de_tiempo(monkeypatch):
+    import psycopg2
+    llamadas = []
+
+    def una_vez(sql, args, timeout_ms):
+        llamadas.append(1)
+        raise psycopg2.errors.QueryCanceled("canceling statement due to statement timeout")
+    monkeypatch.setattr(le, "_ejecutar_una_vez", una_vez)
+    try:
+        le._ejecutar("select 1")
+        assert False, "tenia que fallar"
+    except psycopg2.errors.QueryCanceled:
+        pass
+    assert len(llamadas) == 1
+
+
+def test_sombra_no_cuenta_los_rollups_de_personas_como_diferencia():
+    notion = [{"_id": "a", "Asesor ": None, "Cerrador ": None, "Estado": "Vigente"}]
+    espejo = [{"_id": "a", "Asesor ": "Ana", "Cerrador ": "Beto", "Estado": "Vigente"}]
+    assert le.comparar(notion, espejo, 25)["igual"] is True
+    espejo[0]["Estado"] = "Cancelada"
+    assert le.comparar(notion, espejo, 25)["props_distintas"] == {"Estado": 1}
+
+
+def test_precalentar_no_hace_nada_en_modo_notion_y_no_tira_el_arranque(monkeypatch):
+    monkeypatch.setenv("LECTURA_ESPEJO", "notion")
+    llamadas = []
+    monkeypatch.setattr(le, "_bases", lambda: llamadas.append(1))
+    le.precalentar()
+    assert llamadas == []
+    monkeypatch.setenv("LECTURA_ESPEJO", "sombra")
+    monkeypatch.setenv("ESPEJO_DATABASE_URL", "postgresql://x")
+    monkeypatch.setattr(le, "_bases", lambda: (_ for _ in ()).throw(RuntimeError("sin red")))
+    le.precalentar()  # no lanza

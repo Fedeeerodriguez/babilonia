@@ -244,12 +244,39 @@ def _get_pool():
                 url = _url()
                 if not url:
                     raise RuntimeError("ESPEJO_DATABASE_URL no configurado")
-                _pool = ThreadedConnectionPool(1, int(os.getenv("ESPEJO_POOL", "4")), url, connect_timeout=5)
+                maximo = max(1, int(os.getenv("ESPEJO_POOL", "4")))
+                # minconn: esas conexiones se abren al crear el pool (calentamiento), no en la primera consulta.
+                minimo = max(1, min(maximo, int(os.getenv("ESPEJO_POOL_MIN", "2"))))
+                _pool = ThreadedConnectionPool(minimo, maximo, url, connect_timeout=5)
     return _pool
 
 
+def precalentar() -> None:
+    """Abre las conexiones y carga la lista de bases antes de la primera consulta real.
+    Sin esto, la primera consulta tras un reinicio tardaba 2-6 s (conexión TLS + bases)."""
+    if modo() == "notion" or not _url():
+        return
+    try:
+        t0 = time.time()
+        _bases()
+        log.info("espejo: lectura precalentada en %.0f ms", (time.time() - t0) * 1000)
+    except Exception as e:  # noqa: BLE001 — nunca tirar el arranque
+        log.warning("espejo: no se pudo precalentar la lectura: %s", e)
+
+
 def _ejecutar(sql: str, args: Optional[list] = None, timeout_ms: int = 8000) -> List[dict]:
-    """Una transacción de solo lectura con tope de tiempo (SET LOCAL: sirve con el pooler 6543)."""
+    """Una transacción de solo lectura con tope de tiempo (SET LOCAL: sirve con el pooler 6543).
+    Si el pooler cerró una conexión inactiva, se reintenta una vez con una conexión nueva."""
+    import psycopg2
+    try:
+        return _ejecutar_una_vez(sql, args, timeout_ms)
+    except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+        if isinstance(e, psycopg2.errors.QueryCanceled):  # pasó el tope de tiempo: no duplicar la espera
+            raise
+        return _ejecutar_una_vez(sql, args, timeout_ms)
+
+
+def _ejecutar_una_vez(sql: str, args: Optional[list], timeout_ms: int) -> List[dict]:
     from psycopg2.extras import RealDictCursor
     pool = _get_pool()
     conn = pool.getconn()
@@ -396,6 +423,12 @@ def _canon(v: Any) -> str:
     return json.dumps(v, sort_keys=True, default=str, ensure_ascii=False)
 
 
+# Rollups de personas ("Asesor ", "Cerrador "): para muchos usuarios Notion devuelve solo el id sin nombre
+# y a veces sí lo resuelve, así que dos lecturas seguidas pueden diferir. No dicen nada del espejo.
+# Se pueden sumar más, separadas por "|", en ESPEJO_SOMBRA_IGNORAR (se respetan los espacios finales).
+_IGNORAR_EN_SOMBRA = {"Asesor ", "Cerrador "} | {x for x in os.getenv("ESPEJO_SOMBRA_IGNORAR", "").split("|") if x}
+
+
 def comparar(notion: List[Dict[str, Any]], espejo: List[Dict[str, Any]], limite: Optional[int]) -> dict:
     """Compara lo que devolvió Notion con lo del espejo. Sin valores: solo ids y nombres de propiedades."""
     n_ids = {f["_id"] for f in notion}
@@ -409,7 +442,7 @@ def comparar(notion: List[Dict[str, Any]], espejo: List[Dict[str, Any]], limite:
         if not g:
             continue
         for k in set(f) | set(g):
-            if k.startswith("_"):
+            if k.startswith("_") or k in _IGNORAR_EN_SOMBRA:
                 continue
             if _canon(f.get(k)) != _canon(g.get(k)):
                 props_distintas[k] = props_distintas.get(k, 0) + 1
