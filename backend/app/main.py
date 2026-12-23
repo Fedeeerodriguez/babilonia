@@ -44,6 +44,17 @@ for r in [auth, users, dashboard, metrics, conversations, documents, agent, tomi
 
 
 @app.on_event("startup")
+def _precalentar_espejo() -> None:
+    """Abre las conexiones del espejo en segundo plano para que la primera consulta no pague el arranque."""
+    import threading
+    try:
+        from app.services.tomi import lectura_espejo
+        threading.Thread(target=lectura_espejo.precalentar, daemon=True, name="espejo-precalentar").start()
+    except Exception as e:  # nunca tirar la app
+        log.warning("No se pudo lanzar el precalentamiento del espejo: %s", e)
+
+
+@app.on_event("startup")
 def _arrancar_vigilantes() -> None:
     """Vigilante de citas canceladas/reagendadas (solo si AVISOS_CITAS_ACTIVO=1)."""
     try:
