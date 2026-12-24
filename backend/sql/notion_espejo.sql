@@ -42,6 +42,9 @@ create table if not exists notion_espejo.paginas (
 );
 create index if not exists paginas_base_idx on notion_espejo.paginas (base_slug) where not archivada;
 create index if not exists paginas_edit_idx on notion_espejo.paginas (base_slug, last_edited_time desc);
+-- Orden por defecto de la lectura (created_time desc, page_id): sin este índice cada consulta sin filtro
+-- leía y ordenaba toda la base (~950 ms con 3.700 filas); con él, devuelve las primeras 25 en <1 ms.
+create index if not exists paginas_creada_idx on notion_espejo.paginas (base_slug, created_time desc nulls last, page_id) where not archivada;
 create index if not exists paginas_props_idx on notion_espejo.paginas using gin (props jsonb_path_ops);
 create index if not exists paginas_texto_trgm on notion_espejo.paginas using gin (texto_busqueda gin_trgm_ops);
 
