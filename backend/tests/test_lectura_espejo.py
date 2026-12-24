@@ -368,6 +368,33 @@ def test_ejecutar_no_reintenta_si_la_consulta_paso_el_tope_de_tiempo(monkeypatch
     assert len(llamadas) == 1
 
 
+def test_ejecutar_manda_solo_lectura_tope_y_consulta_en_un_solo_execute(monkeypatch):
+    """Cada execute es un viaje al pooler (~100-200 ms): los set y el SELECT van juntos."""
+    ejecutados = []
+
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, sql, args=None): ejecutados.append((sql, args))
+        def fetchall(self): return [{"x": 1}]
+
+    class Conn:
+        commits = 0
+        def cursor(self, **k): return Cur()
+        def commit(self): Conn.commits += 1
+        def rollback(self): pass
+
+    class Pool:
+        def getconn(self): return Conn()
+        def putconn(self, c, close=False): pass
+    monkeypatch.setattr(le, "_get_pool", lambda: Pool())
+    assert le._ejecutar_una_vez("select 1 where a = %s", ["z"], 5000) == [{"x": 1}]
+    assert len(ejecutados) == 1 and Conn.commits == 1
+    sql, args = ejecutados[0]
+    assert sql.startswith("set transaction read only; set local statement_timeout = 5000; select 1")
+    assert args == ["z"]
+
+
 def test_sombra_no_cuenta_los_rollups_de_personas_como_diferencia():
     notion = [{"_id": "a", "Asesor ": None, "Cerrador ": None, "Estado": "Vigente"}]
     espejo = [{"_id": "a", "Asesor ": "Ana", "Cerrador ": "Beto", "Estado": "Vigente"}]

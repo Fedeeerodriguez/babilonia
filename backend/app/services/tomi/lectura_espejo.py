@@ -283,9 +283,10 @@ def _ejecutar_una_vez(sql: str, args: Optional[list], timeout_ms: int) -> List[d
     ok = True
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute("set transaction read only")
-            cur.execute(f"set local statement_timeout = {int(timeout_ms)}")
-            cur.execute(sql, args)
+            # Un solo envío: cada viaje al pooler cuesta una ida y vuelta de red (~100-200 ms desde el VPS),
+            # y antes eran tres. psycopg2 devuelve el resultado del último statement (el SELECT).
+            cur.execute("set transaction read only; "
+                        f"set local statement_timeout = {int(timeout_ms)}; " + sql, args)
             filas = cur.fetchall()
         conn.commit()
         return filas
@@ -335,7 +336,8 @@ def _fila(r: dict, con_edit: bool = False) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------------------- consultas
 _stats = {"espejo_ok": 0, "respaldo": 0, "comparadas": 0, "iguales": 0, "distintas": 0,
-          "no_soportadas": 0, "errores": 0, "ms_espejo": 0.0, "ms_notion": 0.0}
+          "no_soportadas": 0, "errores": 0, "ms_espejo": 0.0, "ms_notion": 0.0,
+          "ms_sombra_consulta": 0.0, "ms_sombra_comparar": 0.0, "filas_sombra": 0}
 _stats_lock = threading.Lock()
 
 
@@ -352,6 +354,10 @@ def stats() -> Dict[str, Any]:
     s["modo"] = modo()
     s["ms_espejo_prom"] = round(s["ms_espejo"] / max(s["espejo_ok"] + s["comparadas"], 1), 1)
     s["ms_notion_prom"] = round(s["ms_notion"] / n, 1)
+    # La sombra pide hasta 500 filas para comparar; ese tiempo NO es el de una respuesta al usuario.
+    s["ms_sombra_consulta_prom"] = round(s["ms_sombra_consulta"] / n, 1)
+    s["ms_sombra_comparar_prom"] = round(s["ms_sombra_comparar"] / n, 1)
+    s["filas_sombra_prom"] = round(s["filas_sombra"] / n, 1)
     return s
 
 
@@ -485,9 +491,12 @@ def sombra(consulta: str, db_id: str, filt: Optional[Dict[str, Any]], limite: Op
             esp = consultar(db_id, filt, limite=max(int(limite or 0) * 4, 500), sorts=sorts, _comparando=True)
             if esp is None:
                 return
+            t1 = time.time()
             res = comparar(resultado_notion, esp, limite)
             _sumar(comparadas=1, iguales=int(res["igual"]), distintas=int(not res["igual"]),
-                   ms_espejo=(time.time() - t0) * 1000, ms_notion=ms_notion)
+                   ms_espejo=(time.time() - t0) * 1000, ms_notion=ms_notion,
+                   ms_sombra_consulta=(t1 - t0) * 1000, ms_sombra_comparar=(time.time() - t1) * 1000,
+                   filas_sombra=len(esp))
             if not res["igual"]:
                 _registrar_dif(consulta, {"db": (_bases().get(_norm_db(db_id)) or {}).get("slug"),
                                           "filtro": filt_sin_valores(filt)}, res)
