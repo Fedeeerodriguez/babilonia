@@ -403,6 +403,15 @@ def test_sombra_no_cuenta_los_rollups_de_personas_como_diferencia():
     assert le.comparar(notion, espejo, 25)["props_distintas"] == {"Estado": 1}
 
 
+def test_sombra_con_filter_properties_compara_solo_lo_que_notion_devolvio():
+    """estado_asesor pide 1 propiedad a Notion; el espejo devuelve las 92: no es una diferencia."""
+    notion = [{"_id": "a", "Estado de Asesor": "Activo"}]
+    espejo = [{"_id": "a", "Estado de Asesor": "Activo", "Apodo": "x", "Nivel": 3}]
+    assert le.comparar(notion, espejo, 25)["igual"] is True
+    espejo[0]["Estado de Asesor"] = "Inactivo"
+    assert le.comparar(notion, espejo, 25)["props_distintas"] == {"Estado de Asesor": 1}
+
+
 def test_precalentar_no_hace_nada_en_modo_notion_y_no_tira_el_arranque(monkeypatch):
     monkeypatch.setenv("LECTURA_ESPEJO", "notion")
     llamadas = []

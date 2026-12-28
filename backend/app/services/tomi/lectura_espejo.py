@@ -447,7 +447,9 @@ def comparar(notion: List[Dict[str, Any]], espejo: List[Dict[str, Any]], limite:
         g = e_por_id.get(f["_id"])
         if not g:
             continue
-        for k in set(f) | set(g):
+        # Solo las propiedades que Notion devolvió: con `filter_properties` Notion manda 1 o 2 y el espejo
+        # siempre manda todas; comparar la unión marcaba las otras ~90 como diferentes (falso positivo).
+        for k in f:
             if k.startswith("_") or k in _IGNORAR_EN_SOMBRA:
                 continue
             if _canon(f.get(k)) != _canon(g.get(k)):
