@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   RefreshCw, CheckCircle2, AlertTriangle, Pencil, Clock, Mail,
@@ -9,6 +9,10 @@ import {
   AbrirTramite, AprobarCorreo, AsignarIdentificacion, EnvioFallido, GuiaAportacion, LineaTiempo, MarcarEnviado, ReexigirAllianz, ResumenEtapa,
   SolicitudTommy,
 } from '../components/TicketEtapaAllianz'
+import {
+  FILTROS_INICIALES, OPCIONES_CALIF, OPCIONES_ORDEN,
+  aplicarFiltros, cantidadesCalificacion, hayFechas, hayFiltrosActivos,
+} from '../utils/ticketsFiltros'
 
 // NOTA: el gestor de tickets Allianz vive FUERA de Tomi (proyecto aparte). Esta sección solo
 // consume su API externa (VITE_TICKETS_ALLIANZ_API). No se envía nada al cliente desde acá.
@@ -230,6 +234,15 @@ export default function TicketsAllianz() {
   const enVivo = PROCESOS_ENVIO.filter(([p]) => envio?.procesos?.[p]?.real).map(([, l]) => l)
   const cambiarFiltro = (f) => { setFiltro(f); load(f) }
 
+  // Filtros para revisar en orden: calificados / sin calificar, rango de fechas y orden. Se aplican en el
+  // navegador sobre la lista que ya trajo el gestor, así que valen para Tickets, Para Ceci y Cobranzas.
+  const [fil, setFil] = useState(FILTROS_INICIALES)
+  const setF = (campo, valor) => setFil(s => ({ ...s, [campo]: valor }))
+  const todos = data?.items || []
+  const visibles = useMemo(() => aplicarFiltros(todos, fil), [data, fil])
+  const cuentas = useMemo(() => cantidadesCalificacion(todos), [data])
+  const conFechas = useMemo(() => hayFechas(todos), [data])
+
   // Link de un aviso (…/tickets-allianz?ticket=7): abre ese ticket y lo resalta. Si no está entre los
   // abiertos, lo busca en "Para Ceci" y después en "Cobranzas"; si tampoco, avisa (puede estar cerrado).
   const ticketDelLink = Number(new URLSearchParams(useLocation().search).get('ticket')) || null
@@ -240,7 +253,8 @@ export default function TicketsAllianz() {
     if ((data.items || []).some(t => t.id === ticketDelLink)) {
       buscado.current = true
       setResaltado(ticketDelLink)
-      requestAnimationFrame(() => irAlTicket(ticketDelLink))
+      setFil(FILTROS_INICIALES)        // que un filtro activo no esconda el ticket del link
+      setTimeout(() => irAlTicket(ticketDelLink), 80)
     } else if (filtro === '') {
       cambiarFiltro('para_ceci')
     } else if (filtro === 'para_ceci') {
@@ -368,6 +382,51 @@ export default function TicketsAllianz() {
         </>
       )}
 
+      {/* Filtros para revisar con orden: calificación, fecha y orden */}
+      <div className="card p-4 shadow-soft mb-5">
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-muted mb-1.5">Calificación</div>
+            <div className="flex gap-1.5" role="group" aria-label="Filtrar por calificación">
+              {OPCIONES_CALIF.map(([k, label]) => (
+                <button key={k} id={`calif-${k}`} onClick={() => setF('calif', k)} aria-pressed={fil.calif === k}
+                  className={`text-[13px] px-3 py-1.5 rounded-lg border ${fil.calif === k ? 'bg-deep text-white border-deep' : 'border-border text-muted'}`}>
+                  {label} ({cuentas[k]})
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label htmlFor="fecha-desde" className="block text-[11px] uppercase tracking-wider text-muted mb-1.5">Desde</label>
+            <input id="fecha-desde" type="date" value={fil.desde} max={fil.hasta || undefined} onChange={e => setF('desde', e.target.value)}
+              className="text-[13px] border border-border rounded-lg px-2.5 py-1.5 bg-white/80" />
+          </div>
+          <div>
+            <label htmlFor="fecha-hasta" className="block text-[11px] uppercase tracking-wider text-muted mb-1.5">Hasta</label>
+            <input id="fecha-hasta" type="date" value={fil.hasta} min={fil.desde || undefined} onChange={e => setF('hasta', e.target.value)}
+              className="text-[13px] border border-border rounded-lg px-2.5 py-1.5 bg-white/80" />
+          </div>
+          <div>
+            <label htmlFor="orden-tickets" className="block text-[11px] uppercase tracking-wider text-muted mb-1.5">Ordenar por</label>
+            <select id="orden-tickets" value={fil.orden} onChange={e => setF('orden', e.target.value)}
+              className="text-[13px] border border-border rounded-lg px-2.5 py-1.5 bg-white/80">
+              {OPCIONES_ORDEN.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+          </div>
+          {hayFiltrosActivos(fil) && (
+            <button id="limpiar-filtros" onClick={() => setFil(FILTROS_INICIALES)} className="text-[12px] text-cobalt-700 hover:underline pb-2">
+              Limpiar filtros
+            </button>
+          )}
+        </div>
+        <div className="mt-2.5 text-[12px] text-muted">
+          Mostrando {visibles.length} de {todos.length}.
+          {(fil.desde || fil.hasta) && todos.length > 0 && !conFechas && (
+            <span className="text-amber-700"> Este gestor todavía no manda la fecha de los tickets: el filtro por fecha queda sin efecto hasta actualizarlo.</span>
+          )}
+        </div>
+      </div>
+
       {msg && (
         <div className={`mb-4 text-[13px] flex items-center gap-1.5 ${msg.ok ? 'text-emerald-600' : 'text-rose-600'}`}>
           {msg.ok ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />} {msg.text}
@@ -376,13 +435,18 @@ export default function TicketsAllianz() {
 
       {loading ? (
         <div className="text-muted">Cargando…</div>
-      ) : (data?.items || []).length === 0 ? (
+      ) : todos.length === 0 ? (
         <div className="card p-8 text-center text-muted shadow-soft">
           {filtro === 'cobranza' ? 'No hubo cargos rechazados en los últimos 14 días.' : 'No hay tickets para revisar 🎉'}
         </div>
+      ) : visibles.length === 0 ? (
+        <div className="card p-8 text-center text-muted shadow-soft">
+          Ningún ticket coincide con los filtros.
+          <button onClick={() => setFil(FILTROS_INICIALES)} className="ml-2 text-cobalt-700 hover:underline">Limpiar filtros</button>
+        </div>
       ) : (
         <div className="space-y-5">
-          {data.items.map(t => (
+          {visibles.map(t => (
             <div key={t.id} id={`ticket-${t.id}`}
               className={`card shadow-soft overflow-hidden ${resaltado === t.id ? 'ring-2 ring-amber-400' : ''}`}>
               {/* Cabecera del ticket */}
