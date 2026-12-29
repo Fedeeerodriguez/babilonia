@@ -11,7 +11,7 @@ import {
 } from '../components/TicketEtapaAllianz'
 import {
   FILTROS_INICIALES, OPCIONES_CALIF, OPCIONES_ORDEN,
-  aplicarFiltros, cantidadesCalificacion, hayFechas, hayFiltrosActivos,
+  aplicarFiltros, cantidadesCalificacion, fechaLegible, hayFechas, hayFiltrosActivos,
 } from '../utils/ticketsFiltros'
 
 // NOTA: el gestor de tickets Allianz vive FUERA de Tomi (proyecto aparte). Esta sección solo
@@ -340,16 +340,16 @@ export default function TicketsAllianz() {
         <b> Buena</b>, <b>Regular</b> o <b>Mala</b> para que el agente mejore.
       </p>
 
-      <div className="grid grid-cols-3 gap-4 mb-6">
-        <div className="card p-5 shadow-soft">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-6">
+        <div className="card p-4 sm:p-5 shadow-soft min-w-0">
           <div className="text-[11px] uppercase tracking-wider text-muted">Tickets</div>
           <div className="text-3xl font-semibold text-deep">{r?.tickets ?? '—'}</div>
         </div>
-        <div className="card p-5 shadow-soft">
+        <div className="card p-4 sm:p-5 shadow-soft min-w-0">
           <div className="text-[11px] uppercase tracking-wider text-muted">Respuestas</div>
           <div className="text-3xl font-semibold text-deep">{r?.acciones ?? '—'}</div>
         </div>
-        <div className="card p-5 shadow-soft flex items-center justify-between">
+        <div className="card p-4 sm:p-5 shadow-soft col-span-2 sm:col-span-1 min-w-0 flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-[11px] uppercase tracking-wider text-muted">Sin calificar</div>
             <div className="text-3xl font-semibold text-amber-600">{r?.pendientes ?? '—'}</div>
@@ -450,7 +450,7 @@ export default function TicketsAllianz() {
             <div key={t.id} id={`ticket-${t.id}`}
               className={`card shadow-soft overflow-hidden ${resaltado === t.id ? 'ring-2 ring-amber-400' : ''}`}>
               {/* Cabecera del ticket */}
-              <div className="flex items-center justify-between px-5 py-3 bg-bone-100/60 border-b border-border/60">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-5 py-3 bg-bone-100/60 border-b border-border/60">
                 <div className="min-w-0">
                   <div className="font-semibold text-deep truncate">
                     Ticket {t.nro_ticket || (t.abierto_por === 'babilonia' ? 'pendiente (esperando que Allianz lo confirme)' : 's/n')}
@@ -460,7 +460,8 @@ export default function TicketsAllianz() {
                   {t.asunto_hilo && <div className="text-[12px] text-muted truncate">{t.asunto_hilo}</div>}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {t.vence && <span className="text-[11px] text-muted flex items-center gap-1"><Clock size={12} />{String(t.vence).slice(0, 10)}</span>}
+                  {t.creado && <span className="text-[11px] text-muted" title="Fecha de creación: la que usan los filtros y el orden">Creado {fechaLegible(t.creado)}</span>}
+                  {t.vence &&<span className="text-[11px] text-muted flex items-center gap-1"><Clock size={12} />{String(t.vence).slice(0, 10)}</span>}
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${estadoClass(t.estado)}`}>{t.estado}</span>
                 </div>
               </div>
