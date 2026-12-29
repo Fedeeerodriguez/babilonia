@@ -25,8 +25,34 @@ export function estadoCalificacion(t) {
   return acciones.length ? 'calificados' : 'sin_respuestas'
 }
 
-// "YYYY-MM-DD" de una fecha ISO o "YYYY-MM-DD HH:MM:SS"; '' si no hay.
-const dia = (v) => (v ? String(v).slice(0, 10) : '')
+// El gestor guarda las fechas en UTC y a veces las manda sin zona ("YYYY-MM-DD HH:MM:SS" o sin "Z").
+// Se interpretan como UTC y se pasan a la hora de quien mira: si no, un ticket de las 23:59 en México
+// caería en el día siguiente.
+const aDate = (v) => {
+  if (!v) return null
+  const s = String(v).trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return null           // solo día: no hay hora que convertir
+  const conZona = /(Z|[+-]\d{2}:?\d{2})$/i.test(s)
+  const d = new Date(conZona ? s : `${s.replace(' ', 'T')}Z`)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+const dosDig = (n) => String(n).padStart(2, '0')
+
+// "YYYY-MM-DD" en hora local; '' si no hay fecha.
+export const dia = (v) => {
+  if (!v) return ''
+  const d = aDate(v)
+  if (!d) return String(v).slice(0, 10)
+  return `${d.getFullYear()}-${dosDig(d.getMonth() + 1)}-${dosDig(d.getDate())}`
+}
+
+// Para mostrar en la tarjeta del ticket: "29/12/26 15:04" (hora local). '' si no hay fecha.
+export const fechaLegible = (v) => {
+  const d = aDate(v)
+  if (!d) return v ? String(v).slice(0, 10) : ''
+  return d.toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short', hour12: false })
+}
 
 // Fecha del ticket para filtrar: cuándo se creó; si la API todavía no la manda, la última actividad.
 export const fechaDelTicket = (t) => dia(t.creado || t.ultima_actividad)
